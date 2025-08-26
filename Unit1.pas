@@ -45,6 +45,7 @@ type
     procedure LoadSharedImage(SharedUri: Jnet_Uri);
     {$ENDIF}
     function GetCurrentLUT: TBitmap;
+    function IsPreviewSized(ABitmap: TBitmap): Boolean;
     procedure ExecuteInBackground(TaskProc: TProc; OnCompletion: TProc);
     procedure DisableRadioButtons(Disable: Boolean);
     function  GetProcessedBitmap: TBitmap;
@@ -713,13 +714,26 @@ begin
     Result := nil;
 end;
 
+function TForm1.IsPreviewSized(ABitmap: TBitmap): Boolean;
+begin
+  // Check if the bitmap is one of our cached previews
+  Result := (ABitmap = prChrome) or (ABitmap = prWarm) or
+            (ABitmap = prCool) or (ABitmap = prLandscape) or
+            (ABitmap = smimg);
+end;
+
 procedure TForm1.DisplayPreview(const ASource: TBitmap);
 var
   RotatedCopy, Preview: TBitmap;
   ScaleWidth, ScaleHeight, BaseFactor: Single;
   FinalWidth, FinalHeight: Single;
+  IsPreview: Boolean;
 begin
   if not Assigned(ASource) then Exit;
+
+  // Determine if this is already a preview-sized image
+  IsPreview := IsPreviewSized(ASource);
+
   // 1) Rotate a copy if needed
   RotatedCopy := TBitmap.Create;
   try
@@ -727,71 +741,101 @@ begin
     if (FRotationAngle mod 360) <> 0 then
       RotatedCopy.Rotate(FRotationAngle mod 360);
 
-    // 2) Scale to fit layImage
-    Preview := TBitmap.Create;
-    try
-      ScaleWidth := layImage.Width / RotatedCopy.Width;
-      ScaleHeight := layImage.Height / RotatedCopy.Height;
-      BaseFactor := Min(ScaleWidth, ScaleHeight);
-
-      // Calculate dimensions, factoring in current zoom if any
-      if FCurrentScale <= 0 then FCurrentScale := 1.0;
-      FinalWidth := Round(RotatedCopy.Width * BaseFactor * FCurrentScale);
-      FinalHeight := Round(RotatedCopy.Height * BaseFactor * FCurrentScale);
-
-      // Create base-resolution preview
-      Preview.SetSize(
-        Round(RotatedCopy.Width * BaseFactor),
-        Round(RotatedCopy.Height * BaseFactor)
-      );
-
-      Preview.Canvas.BeginScene;
+    // 2) If it's already a preview, use it directly without re-scaling
+    if IsPreview then
+    begin
+      // Already at preview resolution - just display it
+      Preview := TBitmap.Create;
       try
-        Preview.Canvas.DrawBitmap(
-          RotatedCopy,
-          RotatedCopy.BoundsF,
-          Preview.BoundsF,
-          1
-        );
+        Preview.Assign(RotatedCopy);
+
+        // Calculate display dimensions based on the HighResFactor used in scaleAndShow
+        ScaleWidth := layImage.Width / (RotatedCopy.Width / 2.0);  // Divide by HighResFactor
+        ScaleHeight := layImage.Height / (RotatedCopy.Height / 2.0);
+        BaseFactor := Min(ScaleWidth, ScaleHeight);
+
+        // Apply current zoom
+        if FCurrentScale <= 0 then FCurrentScale := 1.0;
+        FinalWidth := Round(RotatedCopy.Width / 2.0 * BaseFactor * FCurrentScale);
+        FinalHeight := Round(RotatedCopy.Height / 2.0 * BaseFactor * FCurrentScale);
+
+        // Show in Image1
+        Image1.Bitmap.Assign(Preview);
+        Image1.Width := FinalWidth;
+        Image1.Height := FinalHeight;
+
+        // Store initial dimensions for zoom operations
+        FInitialWidth := Round(RotatedCopy.Width / 2.0 * BaseFactor);
+        FInitialHeight := Round(RotatedCopy.Height / 2.0 * BaseFactor);
       finally
-        Preview.Canvas.EndScene;
+        Preview.Free;
       end;
+    end
+    else
+    begin
+      // Full resolution image - scale it down for preview
+      Preview := TBitmap.Create;
+      try
+        ScaleWidth := layImage.Width / RotatedCopy.Width;
+        ScaleHeight := layImage.Height / RotatedCopy.Height;
+        BaseFactor := Min(ScaleWidth, ScaleHeight);
 
-      // 3) Show in Image1
-      Image1.Bitmap.Assign(Preview);
+        // Calculate dimensions, factoring in current zoom if any
+        if FCurrentScale <= 0 then FCurrentScale := 1.0;
+        FinalWidth := Round(RotatedCopy.Width * BaseFactor * FCurrentScale);
+        FinalHeight := Round(RotatedCopy.Height * BaseFactor * FCurrentScale);
 
-      // Apply current zoom
-      Image1.Width := FinalWidth;
-      Image1.Height := FinalHeight;
+        // Create base-resolution preview
+        Preview.SetSize(
+          Round(RotatedCopy.Width * BaseFactor),
+          Round(RotatedCopy.Height * BaseFactor)
+        );
 
-      // Apply current offsets or center if none
-      if (FCurrentOffsetX <> 0) or (FCurrentOffsetY <> 0) then
-      begin
-        // Apply stored offsets, but clamp within bounds
-        Image1.Position.X := FCurrentOffsetX;
-        Image1.Position.Y := FCurrentOffsetY;
-        // Clamp position to valid range
-        ClampImagePosition;
-      end
-      else
-      begin
-        // Center the image
-        Image1.Position.X := (layImage.Width - Image1.Width) / 2;
-        Image1.Position.Y := (layImage.Height - Image1.Height) / 2;
+        Preview.Canvas.BeginScene;
+        try
+          Preview.Canvas.DrawBitmap(
+            RotatedCopy,
+            RotatedCopy.BoundsF,
+            Preview.BoundsF,
+            1
+          );
+        finally
+          Preview.Canvas.EndScene;
+        end;
+
+        // Show in Image1
+        Image1.Bitmap.Assign(Preview);
+        Image1.Width := FinalWidth;
+        Image1.Height := FinalHeight;
+
+        // Update initial dimensions for future zoom operations
+        FInitialWidth := Preview.Width;
+        FInitialHeight := Preview.Height;
+      finally
+        Preview.Free;
       end;
+    end;
 
-      // Update initial dimensions for future zoom operations
-      FInitialWidth := Preview.Width;  // Use unzoomed dimensions
-      FInitialHeight := Preview.Height;
-    finally
-      Preview.Free;
+    // Apply current offsets or center if none
+    if (FCurrentOffsetX <> 0) or (FCurrentOffsetY <> 0) then
+    begin
+      // Apply stored offsets, but clamp within bounds
+      Image1.Position.X := FCurrentOffsetX;
+      Image1.Position.Y := FCurrentOffsetY;
+      // Clamp position to valid range
+      ClampImagePosition;
+    end
+    else
+    begin
+      // Center the image
+      Image1.Position.X := (layImage.Width - Image1.Width) / 2;
+      Image1.Position.Y := (layImage.Height - Image1.Height) / 2;
     end;
   finally
     RotatedCopy.Free;
   end;
 end;
 
-// Add this helper method to clamp image position
 procedure TForm1.ClampImagePosition;
 begin
   // Ensure image doesn't leave empty space
@@ -951,7 +995,7 @@ begin
   if original.IsChecked or (SelectedLUT = nil) then
   begin
     // =========================
-    // “ORIGINAL” OR NO-LUT CASE
+    // "ORIGINAL" OR NO-LUT CASE
     // =========================
     btnSave.Visible := False;
 
@@ -961,12 +1005,8 @@ begin
     AniIndicator1.Enabled := False;
     DisableRadioButtons(False);
 
-    // Also, if there's a TTask running from a previous LUT,
-    // it will see that its 'LocalToken' != 'FJobToken' when it finishes,
-    // so it discards results.
-
-    // Just do rotated display of the “original”:
-    ReGenerateDisplay;
+    // Display the scaled original (smimg)
+    DisplayPreview(smimg);
     Exit;
   end
   else
@@ -974,14 +1014,15 @@ begin
     // ===============
     // LUT SELECTED
     // ===============
-    //btnSave.Visible := True;
 
     // If we don't already have a processed preview for the chosen LUT
     if not Assigned(ProcessedBitmap) then
     begin
       // Need to do background LUT
       ProcessedBitmap := TBitmap.Create;
-      ProcessedBitmap.Assign(smimg); // smimg is your “original scaled”?
+
+      // Keep using smimg for fast preview
+      ProcessedBitmap.Assign(smimg);
 
       // Map it
       if ProcessedBitmap.Map(TMapAccess.ReadWrite, imgData) then
@@ -1005,18 +1046,21 @@ begin
               // Valid result
               ProcessedBitmap.Unmap(imgData);
               CacheProcessedBitmap(ProcessedBitmap);
-              UpdateUI(ProcessedBitmap);
 
-              // show rotate preview
-              ReGenerateDisplay;
-                  btnSave.Enabled := True;
-                  btnChoose.Enabled := True;
-                  original.Enabled := True;
-                  chrome.Enabled := True;
-                  warm.Enabled := True;
-                  cool.Enabled := True;
-                  landscape.Enabled := True;
+              // Hide busy indicator
+              AniIndicator1.Visible := False;
+              AniIndicator1.Enabled := False;
 
+              // Display the preview
+              DisplayPreview(ProcessedBitmap);
+
+              btnSave.Enabled := True;
+              btnChoose.Enabled := True;
+              original.Enabled := True;
+              chrome.Enabled := True;
+              warm.Enabled := True;
+              cool.Enabled := True;
+              landscape.Enabled := True;
             end);
 
           except
@@ -1034,21 +1078,22 @@ begin
         // Map failed
         ProcessedBitmap.Free;
         ShowMessage('Failed to map LUT image data.');
-        // Possibly revert to original or do something else
       end;
     end
     else
     begin
-      // We already have a processed LUT
-      UpdateUI(ProcessedBitmap);
-      ReGenerateDisplay;
-                  btnSave.Enabled := True;
-                  btnChoose.Enabled := True;
-                  original.Enabled := True;
-                  chrome.Enabled := True;
-                  warm.Enabled := True;
-                  cool.Enabled := True;
-                  landscape.Enabled := True;
+      // We already have a processed LUT - just display it
+      AniIndicator1.Visible := False;
+      AniIndicator1.Enabled := False;
+      DisplayPreview(ProcessedBitmap);
+
+      btnSave.Enabled := True;
+      btnChoose.Enabled := True;
+      original.Enabled := True;
+      chrome.Enabled := True;
+      warm.Enabled := True;
+      cool.Enabled := True;
+      landscape.Enabled := True;
     end;
   end;
 end;
@@ -1514,25 +1559,21 @@ procedure TForm1.ReGenerateDisplay;
 var
   SourceBmp: TBitmap;
 begin
-  // Figure out which big bitmap is the “base” for the user’s current choice
-  // If “original” is checked, that’s `img`.
-  // Otherwise, a processed LUT is in `prChrome/prWarm/prCool/prLandscape`.
+  // Figure out which bitmap to display
   if original.IsChecked then
-    SourceBmp := img
+    SourceBmp := smimg  // Use the scaled original for consistency
   else
   begin
     SourceBmp := GetProcessedBitmap;
     if not Assigned(SourceBmp) then
-      SourceBmp := img; // fallback if LUT not yet generated
+      SourceBmp := smimg; // fallback if LUT not yet generated
   end;
 
   if not Assigned(SourceBmp) then Exit;
 
-  // Instead of physically rotating or calling setimage,
-  // just call the display function with the angle + scale
+  // Display with proper handling of preview vs full-res images
   DisplayPreview(SourceBmp);
 end;
-
 
 
 procedure TForm1.FormCreate(Sender: TObject);
