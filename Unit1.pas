@@ -65,6 +65,13 @@ type
     procedure DisplayPreview(const ASource: TBitmap);
     procedure ClampImagePosition;
     procedure setAniIndicatorPosition;
+    procedure Image1MouseUp(Sender: TObject; Button: TMouseButton;
+      Shift: TShiftState; X, Y: Single);
+    procedure RestoreLUTPreview;
+    procedure ShowOriginalTemporary;
+    procedure DisplayPreviewDirect(const ASource: TBitmap; ForceRotation: Integer);
+    procedure Image1MouseDown(Sender: TObject; Button: TMouseButton;
+      Shift: TShiftState; X, Y: Single);
   private
     { Private declarations }
     LUTChrome: TBitmap;
@@ -75,6 +82,9 @@ type
     MobileService: TMobileService;
 
     hald_clut, img, smimg, tempBitmap, prChrome, prWarm, prCool, prLandscape: TBitmap;
+
+    FLongPressActive: Boolean;
+
     ScreenWidth, ScreenHeight: Single;
     MaxPreviewWidth: Single;
     MaxPreviewHeight: Single;
@@ -122,6 +132,166 @@ type
   TExifOrientation = 1..8;
 
 {$R *.fmx}
+
+procedure TForm1.DisplayPreviewDirect(const ASource: TBitmap; ForceRotation: Integer);
+var
+  RotatedCopy, Preview: TBitmap;
+  ScaleWidth, ScaleHeight, BaseFactor: Single;
+  FinalWidth, FinalHeight: Single;
+  IsPreview: Boolean;
+begin
+  if not Assigned(ASource) then Exit;
+
+  // Determine if this is already a preview-sized image
+  IsPreview := IsPreviewSized(ASource);
+
+  // 1) Rotate a copy if needed
+  RotatedCopy := TBitmap.Create;
+  try
+    RotatedCopy.Assign(ASource);
+    if (ForceRotation mod 360) <> 0 then
+      RotatedCopy.Rotate(ForceRotation mod 360);
+
+    // 2) If it's already a preview, use it directly without re-scaling
+    if IsPreview then
+    begin
+      Preview := TBitmap.Create;
+      try
+        Preview.Assign(RotatedCopy);
+
+        ScaleWidth := layImage.Width / (RotatedCopy.Width / 2.0);
+        ScaleHeight := layImage.Height / (RotatedCopy.Height / 2.0);
+        BaseFactor := Min(ScaleWidth, ScaleHeight);
+
+        if FCurrentScale <= 0 then FCurrentScale := 1.0;
+        FinalWidth := Round(RotatedCopy.Width / 2.0 * BaseFactor * FCurrentScale);
+        FinalHeight := Round(RotatedCopy.Height / 2.0 * BaseFactor * FCurrentScale);
+
+        Image1.Bitmap.Assign(Preview);
+        Image1.Width := FinalWidth;
+        Image1.Height := FinalHeight;
+
+        FInitialWidth := Round(RotatedCopy.Width / 2.0 * BaseFactor);
+        FInitialHeight := Round(RotatedCopy.Height / 2.0 * BaseFactor);
+      finally
+        Preview.Free;
+      end;
+    end
+    else
+    begin
+      // Full resolution image - scale it down for preview
+      Preview := TBitmap.Create;
+      try
+        ScaleWidth := layImage.Width / RotatedCopy.Width;
+        ScaleHeight := layImage.Height / RotatedCopy.Height;
+        BaseFactor := Min(ScaleWidth, ScaleHeight);
+
+        if FCurrentScale <= 0 then FCurrentScale := 1.0;
+        FinalWidth := Round(RotatedCopy.Width * BaseFactor * FCurrentScale);
+        FinalHeight := Round(RotatedCopy.Height * BaseFactor * FCurrentScale);
+
+        Preview.SetSize(
+          Round(RotatedCopy.Width * BaseFactor),
+          Round(RotatedCopy.Height * BaseFactor)
+        );
+
+        Preview.Canvas.BeginScene;
+        try
+          Preview.Canvas.DrawBitmap(
+            RotatedCopy,
+            RotatedCopy.BoundsF,
+            Preview.BoundsF,
+            1
+          );
+        finally
+          Preview.Canvas.EndScene;
+        end;
+
+        Image1.Bitmap.Assign(Preview);
+        Image1.Width := FinalWidth;
+        Image1.Height := FinalHeight;
+
+        FInitialWidth := Preview.Width;
+        FInitialHeight := Preview.Height;
+      finally
+        Preview.Free;
+      end;
+    end;
+
+    // Apply current offsets or center if none
+    if (FCurrentOffsetX <> 0) or (FCurrentOffsetY <> 0) then
+    begin
+      Image1.Position.X := FCurrentOffsetX;
+      Image1.Position.Y := FCurrentOffsetY;
+      ClampImagePosition;
+    end
+    else
+    begin
+      Image1.Position.X := (layImage.Width - Image1.Width) / 2;
+      Image1.Position.Y := (layImage.Height - Image1.Height) / 2;
+    end;
+  finally
+    RotatedCopy.Free;
+  end;
+end;
+
+procedure TForm1.ShowOriginalTemporary;
+var
+  CurrentZoom, CurrentX, CurrentY: Single;
+begin
+  if not Assigned(smimg) then Exit;
+
+  // Store current zoom and position
+  CurrentZoom := FCurrentScale;
+  CurrentX := Image1.Position.X;
+  CurrentY := Image1.Position.Y;
+
+  // Show the original (scaled) image with current rotation
+  // We keep rotation to maintain orientation consistency
+  DisplayPreviewDirect(smimg, FRotationAngle);
+
+  // Restore zoom and position
+  FCurrentScale := CurrentZoom;
+  Image1.Width := FInitialWidth * CurrentZoom;
+  Image1.Height := FInitialHeight * CurrentZoom;
+  Image1.Position.X := CurrentX;
+  Image1.Position.Y := CurrentY;
+  ClampImagePosition;
+end;
+
+procedure TForm1.RestoreLUTPreview;
+var
+  CurrentZoom, CurrentX, CurrentY: Single;
+  SourceBmp: TBitmap;
+begin
+  // Store current zoom and position
+  CurrentZoom := FCurrentScale;
+  CurrentX := Image1.Position.X;
+  CurrentY := Image1.Position.Y;
+
+  // Determine what to show based on current radio button selection
+  if original.IsChecked then
+    SourceBmp := smimg
+  else
+    SourceBmp := GetProcessedBitmap;  // This gets prChrome, prWarm, etc.
+
+  // If no processed bitmap exists yet, fall back to original
+  if not Assigned(SourceBmp) then
+    SourceBmp := smimg;
+
+  if not Assigned(SourceBmp) then Exit;
+
+  // Restore the preview with current rotation
+  DisplayPreview(SourceBmp);
+
+  // Restore zoom and position
+  FCurrentScale := CurrentZoom;
+  Image1.Width := FInitialWidth * CurrentZoom;
+  Image1.Height := FInitialHeight * CurrentZoom;
+  Image1.Position.X := CurrentX;
+  Image1.Position.Y := CurrentY;
+  ClampImagePosition;
+end;
 
 
 function RotateBitmapFMX(const ASrc: TBitmap; Angle: Single): TBitmap;
@@ -424,6 +594,12 @@ begin
   case EventInfo.GestureID of
     igiZoom:
       begin
+        if FLongPressActive then
+        begin
+          Handled := True;
+          Exit;
+        end;
+
         if TInteractiveGestureFlag.gfBegin in EventInfo.Flags then
           FLastDistance := EventInfo.Distance
         else if not (TInteractiveGestureFlag.gfEnd in EventInfo.Flags) then
@@ -470,6 +646,12 @@ begin
 
     igiPan:
       begin
+        if FLongPressActive then
+        begin
+          Handled := True;
+          Exit;
+        end;
+
         if TInteractiveGestureFlag.gfBegin in EventInfo.Flags then
           FLastTouch := EventInfo.Location
         else if not (TInteractiveGestureFlag.gfEnd in EventInfo.Flags) then
@@ -492,6 +674,12 @@ begin
 
     igiDoubleTap:
       begin
+        if FLongPressActive then
+        begin
+          Handled := True;
+          Exit;
+        end;
+
         // Reset zoom to base (initial size)
         FCurrentScale := 1.0;
         Image1.Width := FInitialWidth;
@@ -505,6 +693,42 @@ begin
 
         Handled := True;
       end;
+
+    igiLongTap:
+      begin
+        // Check if this is the beginning of the long tap
+        if (TInteractiveGestureFlag.gfBegin in EventInfo.Flags) then
+        begin
+          if not FLongPressActive then
+          begin
+            FLongPressActive := True;
+            ShowOriginalTemporary;
+          end;
+        end;
+        Handled := True;
+      end;
+  end;
+end;
+
+procedure TForm1.Image1MouseDown(Sender: TObject; Button: TMouseButton;
+  Shift: TShiftState; X, Y: Single);
+
+var
+  i: Single;
+
+begin
+  // something
+  i := X
+end;
+
+procedure TForm1.Image1MouseUp(Sender: TObject; Button: TMouseButton;
+  Shift: TShiftState; X, Y: Single);
+begin
+  // When finger is lifted, restore the LUT preview if long press was active
+  if FLongPressActive then
+  begin
+    FLongPressActive := False;
+    RestoreLUTPreview;
   end;
 end;
 
@@ -1054,6 +1278,7 @@ begin
               // Display the preview
               DisplayPreview(ProcessedBitmap);
 
+              btnSave.Visible := True;
               btnSave.Enabled := True;
               btnChoose.Enabled := True;
               original.Enabled := True;
@@ -1087,6 +1312,7 @@ begin
       AniIndicator1.Enabled := False;
       DisplayPreview(ProcessedBitmap);
 
+      btnSave.Visible := True;
       btnSave.Enabled := True;
       btnChoose.Enabled := True;
       original.Enabled := True;
@@ -1634,11 +1860,24 @@ begin
   FLastDistance := 0;
 
   Image1.Touch.GestureManager := GestureManager1;
-  Image1.Touch.InteractiveGestures := [TInteractiveGesture.Zoom, TInteractiveGesture.Pan, TInteractiveGesture.DoubleTap];
+  //Image1.Touch.InteractiveGestures := [TInteractiveGesture.Zoom, TInteractiveGesture.Pan, TInteractiveGesture.DoubleTap];
   Image1.OnGesture := Image1Gesture;
   FLastTouch := PointF(0, 0); // Initialize the last touch point
   FInitialWidth := Image1.Width;
   FInitialHeight := Image1.Height;
+
+
+  Image1.Touch.InteractiveGestures := [TInteractiveGesture.Zoom,
+                                        TInteractiveGesture.Pan,
+                                        TInteractiveGesture.DoubleTap,
+                                        TInteractiveGesture.LongTap];
+  Image1.OnGesture := Image1Gesture;
+
+  Image1.OnMouseDown := Image1MouseDown;
+  Image1.OnMouseUp := Image1MouseUp;
+
+  FLongPressActive := False;
+
 
   layOriginal := TLayout.Create(Self); layOriginal.Parent := Self;
 
