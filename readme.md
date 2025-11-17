@@ -14,3 +14,5 @@ applies film photography profiles to digital images.
 ![](screenshots/Screenshot_20240709_023600_001.png)
 ![](screenshots/Screenshot_20240709_023606_001.png)
 ![](screenshots/Screenshot_20240709_023612_001.png)
+
+find it on [play store](https://play.google.com/store/apps/details?id=am.norayr.chromatika)
