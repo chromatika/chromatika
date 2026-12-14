@@ -1,0 +1,4 @@
+[submodule "vendor/castle-engine"]
+	path = vendor/castle-engine
+	url = https://github.com/castle-engine/castle-engine.git
+	shallow = true

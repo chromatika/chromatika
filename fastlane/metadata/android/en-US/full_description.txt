@@ -1,0 +1,7 @@
+Open a photo or share one from your gallery to Chromatika. Tap a thumbnail to try Chrome, Warm, Cool or Landscape. Press and hold the photo to compare it with the original.
+
+Pinch to zoom, drag to inspect details and double-tap to fit the picture on screen. Rotate the photo in quarter turns, then save or share a full-resolution JPEG. Zooming and panning only change the preview.
+
+Chromatika processes photos on your device. It uses the system photo picker and needs no access to the rest of your library.
+
+You can use the profiles for paid photography and sell your finished photos without attribution. The four profiles by norayr are licensed under CC BY-NC-SA 4.0 with this photography exception. Commercial redistribution of the profiles themselves requires separate permission.

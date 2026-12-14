@@ -1,0 +1,31 @@
+--- a/rtl/android/sysandroid.inc
++++ b/rtl/android/sysandroid.inc
+@@ -25,6 +25,6 @@
+
+-procedure CommonMainAndroid;
++procedure CommonMainAndroid(IsProgram: Boolean);
+ const
+   EmptyEnv: array[0..2] of PAnsiChar = (nil, nil, nil);
+-  EmptyCmdLine: array[0..0] of PAnsiChar = ( '' );
++  EmptyCmdLine: array[0..1] of PAnsiChar = ( '', nil );
+ var
+@@ -40,4 +40,8 @@
+   else
++    operatingsystem_parameter_envp:=p;
++
++  { In a shared library, Bionic may have moved environ away from the
++    process startup stack. Only probe for argv at executable startup. }
++  if IsProgram and (p <> nil) then
+     begin
+-      operatingsystem_parameter_envp:=p;
+       // Finding argc and argv. They are placed before envp
+@@ -74,3 +78,3 @@
+ begin
+-  CommonMainAndroid;
++  CommonMainAndroid(True);
+ end;
+@@ -116,3 +120,3 @@
+ begin
+-  CommonMainAndroid;
++  CommonMainAndroid(False);
+   // Call main code FPC_LIB_MAIN_ANDROID of the library.

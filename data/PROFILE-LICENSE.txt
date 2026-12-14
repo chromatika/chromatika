@@ -1,0 +1,34 @@
+Chromatika film colour profiles
+Copyright (c) norayr
+https://github.com/chromatika/chromatika
+
+This notice covers these four Hald colour lookup tables (LUTs):
+
+    Chrome      chrome.png
+    Warm        warm.png
+    Cool        everyday.png
+    Landscape   landscape.png
+
+norayr licenses these profiles under Creative Commons
+Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0).
+See CC-BY-NC-SA-4.0.txt or https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+Additional permission for photography
+
+norayr grants you permission to apply these profiles to photographs you
+own or are authorised to process, including for paid client work. You and
+your clients may use, publish, license, distribute and sell the resulting
+photographs and prints for any purpose, including commercial purposes.
+No credit to norayr or Chromatika is required for those photographs, and
+you may choose the licence for them. This permission grants no rights
+in the underlying photographs.
+
+Commercial redistribution of the profiles themselves, in whole or in
+part, requires separate permission from norayr. This includes selling
+the LUTs, distributing converted or modified versions commercially, or
+bundling them in commercial software, preset packs or other products.
+The photography permission does not cover distributing a lookup table
+as an image or embedding a reusable profile in a photograph.
+
+This additional permission is separate from the Creative Commons licence.
+It does not limit rights granted by that licence or by applicable law.

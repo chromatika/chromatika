@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -eu
+base=$(dirname "$(dirname "$(realpath "$0")")")
+cpu=
+target=
+for arg in "$@"; do
+    case "$arg" in
+        -P*) cpu=${arg#-P} ;;
+        -T*) target=${arg#-T} ;;
+    esac
+done
+if [[ $target != android ]]; then
+    exec /usr/bin/fpc "$@"
+fi
+case "$cpu" in
+    aarch64) compiler=ppcrossa64; prefix=aarch64-linux-gnu; triple=aarch64-linux-android; arch=() ;;
+    arm) compiler=ppcrossarm; prefix=arm-linux-gnueabi; triple=arm-linux-androideabi
+         arch=(-CpARMV7A -CfVFPV3 -CaEABI) ;;
+    *) exit 2 ;;
+esac
+libs="${ANDROID_NDK_ROOT:?}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$triple"
+exec "$base/lib/fpc/3.2.2/$compiler" -n -Tandroid -Sgic -viwn \
+    "-Fu$base/lib/fpc/3.2.2/units/$cpu-android/*" \
+    "-FD$(dirname "$(command -v "$prefix-as")")" "-XP$prefix-" \
+    "-Fl$libs/24" "-Fl$libs" -Cg "${arch[@]}" "$@"
