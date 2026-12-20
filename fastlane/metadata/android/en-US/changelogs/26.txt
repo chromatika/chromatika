@@ -1,0 +1,1 @@
+Keep Open, Save, Share and Rotate clear of Android’s navigation buttons in portrait and landscape.

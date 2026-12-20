@@ -48,6 +48,7 @@ type
     procedure OpenPhoto;
     procedure ExportPhoto(Share: Boolean);
     procedure SetPhoto(Image: TRGBAlphaImage);
+    procedure SafeBorderChanged(Sender: TObject);
     {$ifdef ANDROID}
     function Received(const Parts: TCastleStringList; const Data: TMemoryStream): Boolean;
     {$endif}
@@ -77,6 +78,8 @@ begin
   Background := TCastleRectangleControl.Create(FreeAtStop);
   Background.FullSize := True;
   Background.Color := Vector4(0.06, 0.065, 0.07, 1);
+  BorderColor := Background.Color;
+  ClipChildren := True;
   InsertFront(Background);
   for I := 0 to High(Photos) do
   begin
@@ -124,6 +127,7 @@ begin
   Notice.InsertFront(Status);
   Pending := -1;
   Selected := 2;
+  Container.OnSafeBorderChanged := @SafeBorderChanged;
   SetPhoto(LoadImage('castle-data:/plant.jpg', [TRGBAlphaImage]) as TRGBAlphaImage);
   {$ifdef ANDROID}
   Messaging.OnReceive.Add(@Received);
@@ -137,6 +141,7 @@ procedure TPhotoView.Stop;
 var
   I: Integer;
 begin
+  Container.OnSafeBorderChanged := nil;
   {$ifdef ANDROID}
   Messaging.OnReceive.Remove(@Received);
   {$endif}
@@ -294,6 +299,16 @@ begin
 end;
 {$endif}
 
+procedure TPhotoView.SafeBorderChanged(Sender: TObject);
+var
+  Safe: TBorder;
+begin
+  { Repeated inset reports must not interrupt a pinch or a pending tap. }
+  Safe := Container.SafeBorder;
+  if (Safe.Left <> Border.Left) or (Safe.Right <> Border.Right) or
+    (Safe.Top <> Border.Top) or (Safe.Bottom <> Border.Bottom) then Resize;
+end;
+
 procedure TPhotoView.Resize;
 var
   I: Integer;
@@ -312,8 +327,9 @@ var
 begin
   inherited;
   if (Gestures = nil) or (Status = nil) then Exit;
-  W := Container.PixelsWidth;
-  H := Container.PixelsHeight;
+  Border.Assign(Container.SafeBorder);
+  W := EffectiveWidthForChildren;
+  H := EffectiveHeightForChildren;
   Density := Max(1.0, Container.Dpi / 160);
   if (W < 1) or (H < 1) then Exit;
   Size := Min(Min(W / 32, 14 * Density), H / 26);
@@ -379,7 +395,7 @@ begin
   begin
     Notice.Width := Status.EffectiveWidth + 2 * Status.FontSize;
     Notice.Height := Status.EffectiveHeight + Status.FontSize;
-    Notice.Translation := Vector2((Container.PixelsWidth - Notice.Width) / 2, Bar + Status.FontSize);
+    Notice.Translation := Vector2((EffectiveWidthForChildren - Notice.Width) / 2, Bar + Status.FontSize);
     Status.Translation := Vector2(Status.FontSize, Status.FontSize / 2);
   end;
 end;
@@ -392,55 +408,72 @@ begin
 end;
 
 function TPhotoView.ButtonAt(const P: TVector2): Integer;
+var
+  W: Single;
 begin
   Result := -1;
-  if (P.Y >= Bar) or (P.Y < 0) then Exit;
+  W := EffectiveWidthForChildren;
+  if (P.X < 0) or (P.X >= W) or (P.Y >= Bar) or (P.Y < 0) then Exit;
   if P.Y >= ActionTop then
-    Result := EnsureRange(Trunc(P.X * 5 / Container.PixelsWidth), 0, 4)
-  else Result := OpenAction + EnsureRange(Trunc(P.X * Length(Actions) /
-    Container.PixelsWidth), 0, High(Actions) - OpenAction);
+    Result := EnsureRange(Trunc(P.X * 5 / W), 0, 4)
+  else Result := OpenAction + EnsureRange(Trunc(P.X * Length(Actions) / W),
+    0, High(Actions) - OpenAction);
 end;
 
 function TPhotoView.Press(const Event: TInputPressRelease): Boolean;
+var
+  P: TVector2;
 begin
   Result := True;
   if Event.IsMouseButton(buttonLeft) then
   begin
-    if Event.Position.Y < Bar then
+    if not RenderRect.Contains(Event.Position) then Exit(False);
+    P := ContainerToLocalPosition(Event.Position);
+    if P.Y < Bar then
     begin
-      Pending := ButtonAt(Event.Position);
+      Pending := ButtonAt(P);
       ButtonFinger := Event.FingerIndex;
     end
     else
     begin
       Pending := -1;
-      Gestures.Down(Event.FingerIndex, Event.Position.X, Event.Position.Y - Bar, GetTickCount64);
+      Gestures.Down(Event.FingerIndex, P.X, P.Y - Bar, GetTickCount64);
     end;
   end else if Event.MouseWheel in [mwUp, mwDown] then
-    Gestures.Wheel(Event.Position.X, Event.Position.Y - Bar, Power(1.2, Event.MouseWheelScroll))
-  else if Event.IsKey(keyPlus) or Event.IsKey(keyEqual) or Event.IsKey(keyNumpadPlus) then
-    Gestures.Wheel(Container.PixelsWidth / 2, (Container.PixelsHeight - Bar) / 2, 1.2)
+  begin
+    P := ContainerToLocalPosition(Event.Position);
+    Gestures.Wheel(P.X, P.Y - Bar, Power(1.2, Event.MouseWheelScroll));
+  end else if Event.IsKey(keyPlus) or Event.IsKey(keyEqual) or Event.IsKey(keyNumpadPlus) then
+    Gestures.Wheel(EffectiveWidthForChildren / 2, (EffectiveHeightForChildren - Bar) / 2, 1.2)
   else if Event.IsKey(keyMinus) or Event.IsKey(keyNumpadMinus) then
-    Gestures.Wheel(Container.PixelsWidth / 2, (Container.PixelsHeight - Bar) / 2, 1 / 1.2)
+    Gestures.Wheel(EffectiveWidthForChildren / 2, (EffectiveHeightForChildren - Bar) / 2, 1 / 1.2)
   else Result := inherited;
 end;
 
 function TPhotoView.Motion(const Event: TInputMotion): Boolean;
+var
+  P: TVector2;
 begin
   Result := buttonLeft in Event.Pressed;
-  if Result then Gestures.Move(Event.FingerIndex, Event.Position.X, Event.Position.Y - Bar)
-  else Result := inherited;
+  if Result then
+  begin
+    P := ContainerToLocalPosition(Event.Position);
+    Gestures.Move(Event.FingerIndex, P.X, P.Y - Bar);
+  end else Result := inherited;
 end;
 
 function TPhotoView.Release(const Event: TInputPressRelease): Boolean;
+var
+  P: TVector2;
 begin
   Result := Event.IsMouseButton(buttonLeft);
   if Result then
   begin
-    Gestures.Up(Event.FingerIndex, Event.Position.X, Event.Position.Y - Bar, GetTickCount64);
+    P := ContainerToLocalPosition(Event.Position);
+    Gestures.Up(Event.FingerIndex, P.X, P.Y - Bar, GetTickCount64);
     if (Pending >= 0) and (ButtonFinger = Event.FingerIndex) then
     begin
-      if not Busy and (ButtonAt(Event.Position) = Pending) then
+      if not Busy and (ButtonAt(P) = Pending) then
       begin
         if Pending = RotateAction then Gestures.Rotate
         else if Pending = OpenAction then OpenPhoto

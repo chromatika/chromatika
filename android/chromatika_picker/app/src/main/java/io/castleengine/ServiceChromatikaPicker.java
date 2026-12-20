@@ -14,6 +14,10 @@ import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.MediaStore;
+import android.view.View;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import java.io.IOException;
 import java.io.InputStream;
 
@@ -34,6 +38,19 @@ public final class ServiceChromatikaPicker extends ServiceAbstract {
     }
 
     @Override public void onCreate() {
+        super.onCreate();
+        // Include cutouts and reserve space for transient navigation buttons
+        // in the safe borders sent to Castle, even when the bars are hidden.
+        View decor = getActivity().getWindow().getDecorView();
+        ViewCompat.setOnApplyWindowInsetsListener(decor, (view, insets) -> {
+            Insets bars = insets.getInsetsIgnoringVisibility(
+                WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            messageSend(new String[]{"safe-borders",
+                Integer.toString(bars.top), Integer.toString(bars.right),
+                Integer.toString(bars.bottom), Integer.toString(bars.left)
+            });
+            return WindowInsetsCompat.CONSUMED;
+        });
         onNewIntent(getActivity().getIntent());
     }
 
