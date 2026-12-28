@@ -10,7 +10,6 @@ import android.graphics.BitmapFactory;
 import android.graphics.ColorSpace;
 import android.graphics.ImageDecoder;
 import android.graphics.Matrix;
-import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -20,6 +19,8 @@ import android.view.View;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.exifinterface.media.ExifInterface;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 
@@ -36,6 +37,7 @@ public final class ServiceChromatikaPicker extends ServiceAbstract {
     private static Uri current, waiting;
     private static boolean ready, picking, loading, choosingDestination;
     private static PhotoExport export;
+    private static File preparedExport;
     private static long resultSequence;
     private static PhotoResult pendingResult;
     private int taskId;
@@ -87,6 +89,7 @@ public final class ServiceChromatikaPicker extends ServiceAbstract {
     @Override public void onResume() {
         resumed = this;
         deliverResult();
+        chooseDestination();
         openWaiting();
     }
 
@@ -98,12 +101,10 @@ public final class ServiceChromatikaPicker extends ServiceAbstract {
         if (resumed == this) resumed = null;
         if (!getActivity().isFinishing() || launchTask != taskId) return;
         launchTask = -1;
-        if (picking || choosingDestination) {
+        if (picking) {
             picking = false;
-            choosingDestination = false;
-            export = null;
             completed(null, null, "chromatika-cancel");
-        }
+        } else if (preparedExport != null) finishExport("chromatika-cancel");
     }
 
     @Override public void onNewIntent(Intent intent) {
@@ -138,6 +139,7 @@ public final class ServiceChromatikaPicker extends ServiceAbstract {
         if (parts.length == 1 && parts[0].equals("chromatika-ready")) {
             ready = true;
             deliverResult();
+            chooseDestination();
             openWaiting();
             return true;
         }
@@ -152,17 +154,7 @@ public final class ServiceChromatikaPicker extends ServiceAbstract {
             if (busy()) return true;
             export = new PhotoExport(getActivity().getApplicationContext(), current,
                 parts[1], Integer.parseInt(parts[2]), parts[3].equals("share"));
-            if (!export.share && Build.VERSION.SDK_INT < 29) {
-                choosingDestination = true;
-                Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                    .addCategory(Intent.CATEGORY_OPENABLE).setType("image/jpeg")
-                    .putExtra(Intent.EXTRA_TITLE, export.name);
-                try {
-                    getActivity().startActivityForResult(save, SAVE_PHOTO);
-                } catch (ActivityNotFoundException | SecurityException error) {
-                    finishExport("chromatika-export-error");
-                }
-            } else render(null);
+            render(null);
             return true;
         }
         if (parts.length != 1 || !parts[0].equals("chromatika-open")) return false;
@@ -230,26 +222,58 @@ public final class ServiceChromatikaPicker extends ServiceAbstract {
     }
 
     private static void finishExport(String result) {
+        if (preparedExport != null) preparedExport.delete();
+        preparedExport = null;
         choosingDestination = false;
         export = null;
         completed(null, null, result);
     }
 
+    private static void chooseDestination() {
+        if (!ready || resumed == null || preparedExport == null || choosingDestination) return;
+        choosingDestination = true;
+        Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType(PhotoExport.mimeType(preparedExport))
+            .putExtra(Intent.EXTRA_TITLE, preparedExport.getName());
+        try {
+            resumed.getActivity().startActivityForResult(save, SAVE_PHOTO);
+        } catch (ActivityNotFoundException | SecurityException error) {
+            finishExport("chromatika-export-error");
+        }
+    }
+
     private static void render(Uri destination) {
         PhotoExport job = export;
+        File prepared = preparedExport;
+        preparedExport = null;
+        int exportTask = launchTask;
         new Thread(() -> {
+            File file = prepared;
+            boolean retained = false;
             try {
-                Intent chooser = job.render(destination);
-                MAIN.post(() -> {
-                    if (chooser == null) finishExport("chromatika-saved");
-                    else {
+                if (file == null) file = job.prepare();
+                if (job.share) {
+                    Intent chooser = job.share(file);
+                    retained = MAIN.post(() -> {
                         export = null;
                         completed(null, chooser, "chromatika-cancel");
-                    }
-                });
+                    });
+                } else if (destination == null && Build.VERSION.SDK_INT < 29) {
+                    File output = file;
+                    retained = MAIN.post(() -> {
+                        preparedExport = output;
+                        if (launchTask == exportTask) chooseDestination();
+                        else finishExport("chromatika-cancel");
+                    });
+                } else {
+                    job.save(file, destination);
+                    MAIN.post(() -> finishExport("chromatika-saved"));
+                }
             } catch (IOException | RuntimeException | OutOfMemoryError error) {
                 logWarning("chromatika_picker", "Export failed: " + error.getClass().getSimpleName());
                 MAIN.post(() -> finishExport("chromatika-export-error"));
+            } finally {
+                if (!retained && file != null) file.delete();
             }
         }, "Chromatika export").start();
     }

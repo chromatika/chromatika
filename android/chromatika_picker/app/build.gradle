@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<build_gradle_merge>
+  <dependencies>
+    <dependency>implementation 'androidx.exifinterface:exifinterface:1.4.2'</dependency>
+  </dependencies>
+</build_gradle_merge>

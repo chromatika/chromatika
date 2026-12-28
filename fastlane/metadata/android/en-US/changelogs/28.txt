@@ -1,0 +1,2 @@
+• Preserve the capture date when saving or sharing photos, without copying location data.
+• Export images with transparency as PNG.

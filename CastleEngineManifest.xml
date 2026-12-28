@@ -2,7 +2,7 @@
 <project name="chromatika_gestures" caption="Chromatika"
          qualified_name="am.norayr.chromatika"
          standalone_source="chromatika_gestures.dpr" game_units="PhotoView">
-  <version value="6.2" code="27" />
+  <version value="6.3" code="28" />
   <icons>
     <icon path="icon.png" />
   </icons>

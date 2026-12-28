@@ -13,11 +13,15 @@ Rotate turns the image clockwise by 90°, keeping the zoom and the centre
 of the crop where the image bounds allow.
 
 On Android, choose Chromatika from another app's **Share** or **Open with**
-menu to edit a single image. **Save** writes a full-resolution JPEG to
+menu to edit a single image. **Save** writes a full-resolution image to
 `Pictures/Chromatika` on Android 10 and later. On older devices, choose a
-destination in the system file picker. **Share** creates a temporary JPEG
+destination in the system file picker. **Share** creates a temporary image
 and opens Android's share sheet. Both actions apply the selected profile
-and rotation to the whole image. Zoom and pan affect only the preview.
+and rotation to the whole image. Images with an alpha channel are exported
+as PNG; other images are exported as JPEG. Exports keep the capture date
+when available and omit location data. If a capture date has no time zone,
+Chromatika uses the photo's indexed capture time or the device's time zone.
+Zoom and pan affect only the preview.
 The original photo must remain available until export finishes.
 
 On desktop, use `+` and `-` to zoom, drag with the left mouse button to pan,
