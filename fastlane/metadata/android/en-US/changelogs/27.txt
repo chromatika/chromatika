@@ -1,0 +1,1 @@
+Chromatika keeps the selected photo when Android recreates its window, such as after a theme, font size, or language change. Save exports that photo, and Open remains available after returning to the app.

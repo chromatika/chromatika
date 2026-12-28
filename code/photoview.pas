@@ -41,7 +41,9 @@ type
     Bar, ActionTop, Density: Single;
     Busy: Boolean;
     NoticeUntil: QWord;
-    {$ifndef ANDROID}
+    {$ifdef ANDROID}
+    LastResult: QWord;
+    {$else}
     SourceUrl: string;
     {$endif}
     procedure Notify(const Text: string; Working: Boolean = False);
@@ -271,31 +273,45 @@ end;
 function TPhotoView.Received(const Parts: TCastleStringList; const Data: TMemoryStream): Boolean;
 var
   W, H: Integer;
+  Number: QWord;
   Image: TRGBAlphaImage;
 begin
   if Parts.Count = 0 then Exit(False);
   Result := True;
-  case Parts[0] of
-    'chromatika-loading': Notify('Opening...', True);
-    'chromatika-saved': Notify('Photo saved');
-    'chromatika-cancel': Notify('');
-    'chromatika-error': Notify('Cannot open photo');
-    'chromatika-export-error': Notify('Cannot export photo');
-    'chromatika-photo': ;
-    else Exit(False);
-  end;
-  if Parts[0] <> 'chromatika-photo' then Exit;
-  if (Parts.Count <> 3) or (Data = nil) or
-    not TryStrToInt(Parts[1], W) or not TryStrToInt(Parts[2], H) or
-    (W < 1) or (W > PreviewLimit) or (H < 1) or (H > PreviewLimit) or
-    (Data.Size <> W * H * 4) then
+  if Parts[0] = 'chromatika-loading' then
   begin
-    Notify('Cannot open photo');
+    Notify('Opening...', True);
     Exit;
   end;
-  Image := TRGBAlphaImage.Create(W, H);
-  Move(Data.Memory^, Image.RawPixels^, Data.Size);
-  SetPhoto(Image);
+  if Parts[0] <> 'chromatika-result' then Exit(False);
+  if (Parts.Count < 3) or not TryStrToQWord(Parts[1], Number) then Exit;
+  try
+    if Number <= LastResult then Exit;
+    LastResult := Number;
+    case Parts[2] of
+      'chromatika-saved': Notify('Photo saved');
+      'chromatika-cancel': Notify('');
+      'chromatika-error': Notify('Cannot open photo');
+      'chromatika-export-error': Notify('Cannot export photo');
+      'chromatika-photo':
+        begin
+          if (Parts.Count <> 5) or (Data = nil) or
+            not TryStrToInt(Parts[3], W) or not TryStrToInt(Parts[4], H) or
+            (W < 1) or (W > PreviewLimit) or (H < 1) or (H > PreviewLimit) or
+            (Data.Size <> W * H * 4) then
+            Notify('Cannot open photo')
+          else
+          begin
+            Image := TRGBAlphaImage.Create(W, H);
+            Move(Data.Memory^, Image.RawPixels^, Data.Size);
+            SetPhoto(Image);
+          end;
+        end;
+      else Exit(False);
+    end;
+  finally
+    Messaging.Send(['chromatika-result-seen', Parts[1]]);
+  end;
 end;
 {$endif}
 

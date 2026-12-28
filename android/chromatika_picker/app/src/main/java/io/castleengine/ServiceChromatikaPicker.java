@@ -13,6 +13,8 @@ import android.graphics.Matrix;
 import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.view.View;
 import androidx.core.graphics.Insets;
@@ -25,9 +27,33 @@ public final class ServiceChromatikaPicker extends ServiceAbstract {
     private static final int PICK_PHOTO = 3024;
     private static final int SAVE_PHOTO = 3025;
     private static final int MAX_SIDE = 1600;
-    private Uri current, waiting;
-    private boolean ready, loading;
-    private PhotoExport export;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
+    // The NativeActivity can be recreated while the Pascal photo view survives.
+    // Keep its source and unfinished requests in process state, on the main thread.
+    private static ServiceChromatikaPicker resumed;
+    private static int launchTask = -1;
+    private static Uri current, waiting;
+    private static boolean ready, picking, loading, choosingDestination;
+    private static PhotoExport export;
+    private static long resultSequence;
+    private static PhotoResult pendingResult;
+    private int taskId;
+
+    private static final class PhotoResult {
+        final String[] message;
+        final byte[] pixels;
+        Intent chooser;
+
+        PhotoResult(byte[] pixels, Intent chooser, String... parts) {
+            message = new String[parts.length + 2];
+            message[0] = "chromatika-result";
+            message[1] = Long.toString(++resultSequence);
+            System.arraycopy(parts, 0, message, 2, parts.length);
+            this.pixels = pixels;
+            this.chooser = chooser;
+        }
+    }
 
     public ServiceChromatikaPicker(MainActivity activity) {
         super(activity);
@@ -51,7 +77,33 @@ public final class ServiceChromatikaPicker extends ServiceAbstract {
             });
             return WindowInsetsCompat.CONSUMED;
         });
-        onNewIntent(getActivity().getIntent());
+        taskId = getActivity().getTaskId();
+        if (launchTask != taskId) {
+            launchTask = taskId;
+            onNewIntent(getActivity().getIntent());
+        }
+    }
+
+    @Override public void onResume() {
+        resumed = this;
+        deliverResult();
+        openWaiting();
+    }
+
+    @Override public void onPause() {
+        if (resumed == this) resumed = null;
+    }
+
+    @Override public void onDestroy() {
+        if (resumed == this) resumed = null;
+        if (!getActivity().isFinishing() || launchTask != taskId) return;
+        launchTask = -1;
+        if (picking || choosingDestination) {
+            picking = false;
+            choosingDestination = false;
+            export = null;
+            completed(null, null, "chromatika-cancel");
+        }
     }
 
     @Override public void onNewIntent(Intent intent) {
@@ -69,26 +121,39 @@ public final class ServiceChromatikaPicker extends ServiceAbstract {
         openWaiting();
     }
 
-    private void openWaiting() {
-        if (!ready || waiting == null || loading || export != null) return;
+    private static boolean busy() {
+        return picking || loading || export != null || pendingResult != null;
+    }
+
+    private static void openWaiting() {
+        if (!ready || resumed == null || waiting == null || busy()) return;
         Uri uri = waiting;
         waiting = null;
         loading = true;
-        messageSend(new String[]{"chromatika-loading"});
-        load(uri);
+        resumed.messageSend(new String[]{"chromatika-loading"});
+        load(resumed.getActivity().getApplicationContext(), uri);
     }
 
     @Override public boolean messageReceived(String[] parts) {
         if (parts.length == 1 && parts[0].equals("chromatika-ready")) {
             ready = true;
+            deliverResult();
             openWaiting();
             return true;
         }
+        if (parts.length == 2 && parts[0].equals("chromatika-result-seen")) {
+            if (pendingResult != null && pendingResult.message[1].equals(parts[1])) {
+                pendingResult = null;
+                openWaiting();
+            }
+            return true;
+        }
         if (parts.length == 4 && parts[0].equals("chromatika-export")) {
-            if (loading || export != null) return true;
+            if (busy()) return true;
             export = new PhotoExport(getActivity().getApplicationContext(), current,
                 parts[1], Integer.parseInt(parts[2]), parts[3].equals("share"));
             if (!export.share && Build.VERSION.SDK_INT < 29) {
+                choosingDestination = true;
                 Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE).setType("image/jpeg")
                     .putExtra(Intent.EXTRA_TITLE, export.name);
@@ -101,7 +166,8 @@ public final class ServiceChromatikaPicker extends ServiceAbstract {
             return true;
         }
         if (parts.length != 1 || !parts[0].equals("chromatika-open")) return false;
-        if (loading || export != null) return true;
+        if (busy()) return true;
+        picking = true;
         try {
             if (Build.VERSION.SDK_INT >= 33) {
                 try {
@@ -116,58 +182,83 @@ public final class ServiceChromatikaPicker extends ServiceAbstract {
                 .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
             getActivity().startActivityForResult(open, PICK_PHOTO);
         } catch (ActivityNotFoundException | SecurityException error) {
-            messageSend(new String[]{"chromatika-error"});
+            picking = false;
+            completed(null, null, "chromatika-error");
         }
         return true;
     }
 
     @Override public void onActivityResult(int requestCode, int resultCode, Intent intent) {
-        if (requestCode == SAVE_PHOTO && export != null) {
+        if (requestCode == SAVE_PHOTO && choosingDestination) {
+            choosingDestination = false;
             if (resultCode == Activity.RESULT_OK && intent != null && intent.getData() != null)
                 render(intent.getData());
             else finishExport("chromatika-cancel");
             return;
         }
-        if (requestCode != PICK_PHOTO) return;
+        if (requestCode != PICK_PHOTO || !picking) return;
+        picking = false;
         if (resultCode != Activity.RESULT_OK || intent == null || intent.getData() == null) {
-            messageSend(new String[]{"chromatika-cancel"});
+            completed(null, null, "chromatika-cancel");
             return;
         }
         waiting = intent.getData();
         openWaiting();
     }
 
-    private void finishExport(String result) {
-        export = null;
-        messageSend(new String[]{result});
-        openWaiting();
+    private static void completed(byte[] pixels, Intent chooser, String... parts) {
+        pendingResult = new PhotoResult(pixels, chooser, parts);
+        deliverResult();
     }
 
-    private void render(Uri destination) {
+    private static void deliverResult() {
+        if (!ready || resumed == null || pendingResult == null) return;
+        // Castle's Java message queue belongs to the activity. Keep a result
+        // until the Pascal view consumes it so a destroyed queue cannot lose it.
+        ServiceChromatikaPicker service = resumed;
+        PhotoResult result = pendingResult;
+        Intent chooser = result.chooser;
+        if (chooser != null) {
+            result.chooser = null;
+            try {
+                service.getActivity().startActivity(chooser);
+            } catch (ActivityNotFoundException | SecurityException error) {
+                result.message[2] = "chromatika-export-error";
+            }
+        }
+        service.messageSend(result.message, result.pixels);
+    }
+
+    private static void finishExport(String result) {
+        choosingDestination = false;
+        export = null;
+        completed(null, null, result);
+    }
+
+    private static void render(Uri destination) {
         PhotoExport job = export;
         new Thread(() -> {
             try {
                 Intent chooser = job.render(destination);
-                getActivity().runOnUiThread(() -> {
-                    try {
-                        if (chooser != null) getActivity().startActivity(chooser);
-                        finishExport(chooser == null ? "chromatika-saved" : "chromatika-cancel");
-                    } catch (ActivityNotFoundException | SecurityException error) {
-                        finishExport("chromatika-export-error");
+                MAIN.post(() -> {
+                    if (chooser == null) finishExport("chromatika-saved");
+                    else {
+                        export = null;
+                        completed(null, chooser, "chromatika-cancel");
                     }
                 });
             } catch (IOException | RuntimeException | OutOfMemoryError error) {
-                logWarning(getName(), "Export failed: " + error.getClass().getSimpleName());
-                getActivity().runOnUiThread(() -> finishExport("chromatika-export-error"));
+                logWarning("chromatika_picker", "Export failed: " + error.getClass().getSimpleName());
+                MAIN.post(() -> finishExport("chromatika-export-error"));
             }
         }, "Chromatika export").start();
     }
 
-    private void load(Uri uri) {
+    private static void load(Context context, Uri uri) {
         new Thread(() -> {
             Bitmap photo = null;
             try {
-                photo = decode(getActivity(), uri, true);
+                photo = decode(context, uri, true);
                 int w = photo.getWidth(), h = photo.getHeight();
                 int[] row = new int[w];
                 byte[] pixels = new byte[w * h * 4];
@@ -182,20 +273,20 @@ public final class ServiceChromatikaPicker extends ServiceAbstract {
                         pixels[offset++] = (byte)(c >>> 24);
                     }
                 }
-                getActivity().runOnUiThread(() -> {
+                MAIN.post(() -> {
+                    loading = false;
                     current = uri;
-                    messageSend(new String[]{"chromatika-photo", Integer.toString(w),
-                        Integer.toString(h)}, pixels);
+                    completed(pixels, null, "chromatika-photo", Integer.toString(w),
+                        Integer.toString(h));
                 });
             } catch (IOException | RuntimeException | OutOfMemoryError error) {
-                logWarning(getName(), "Photo decode failed: " + error.getClass().getSimpleName());
-                messageSendFromThread(new String[]{"chromatika-error"});
+                logWarning("chromatika_picker", "Photo decode failed: " + error.getClass().getSimpleName());
+                MAIN.post(() -> {
+                    loading = false;
+                    completed(null, null, "chromatika-error");
+                });
             } finally {
                 if (photo != null) photo.recycle();
-                getActivity().runOnUiThread(() -> {
-                    loading = false;
-                    openWaiting();
-                });
             }
         }, "Chromatika image decoder").start();
     }
